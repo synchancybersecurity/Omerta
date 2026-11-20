@@ -453,7 +453,8 @@ async function ensureUserKey(handle: string) {
 
 async function sealBetween(sender: string, recipient: string, plaintext: string, reply = "") {
   const mine = await ensureUserKey(sender);
-  const theirs = await ensureUserKey(recipient);
+  const shared = !localAccount(recipient) ? publishedKey(recipient) : "";
+  const theirs = shared ? { publicKey: shared } : await ensureUserKey(recipient);
   const payload = await encryptMessage(
     JSON.stringify({ body: plaintext, reply }),
     await importPrivateKey(mine.privateKey),
@@ -553,6 +554,27 @@ function publicSnapshot(): PublicBoard {
     captures: (db.captures || []).slice(-40),
     wipes: db.wipes || [],
     removedRooms: db.removedRooms || [],
+    keys: Object.entries(db.userKeys || {}).filter(([handle]) => localAccount(handle)).map(([handle, key]) => ({ handle, publicKey: key.publicKey })),
+    mail: db.messages
+      .filter((msg) => msg.e2e_encrypted && !msg.is_burned && String(msg.content || "").length < 4000)
+      .flatMap((msg) => {
+        const conv = db.conversations.find((item) => item.id === msg.conversation_id);
+        if (!conv || (!localAccount(conv.user1_handle) && !localAccount(conv.user2_handle))) return [];
+        const recipient = sameHandle(conv.user1_handle, msg.sender_handle) ? conv.user2_handle : conv.user1_handle;
+        return [{
+          id: msg.id,
+          sender_handle: msg.sender_handle,
+          recipient_handle: recipient,
+          content: msg.content,
+          timestamp: msg.timestamp,
+          burn_after_read: msg.burn_after_read,
+          emoji_encrypted: msg.emoji_encrypted,
+          e2e_encrypted: 1,
+          reply_to: msg.reply_to ?? null,
+          reply_sender: msg.reply_sender ?? null,
+        }];
+      })
+      .slice(-40),
   };
 }
 
@@ -592,6 +614,41 @@ function mergeBoard(remote: PublicBoard) {
       db.roomMessages = db.roomMessages.filter((msg) => msg.room_id !== roomId);
       changed = true;
     }
+  }
+  for (const row of remote.keys || []) {
+    const handle = String(row.handle || "").trim();
+    const publicKey = String(row.publicKey || "");
+    if (!handle || !publicKey || localAccount(handle)) continue;
+    const existing = Object.keys(db.publicKeys || {}).find((item) => sameHandle(item, handle));
+    if ((existing ? db.publicKeys[existing] : "") === publicKey) continue;
+    if (existing && existing !== handle) delete db.publicKeys[existing];
+    db.publicKeys[handle] = publicKey;
+    changed = true;
+  }
+  for (const row of remote.mail || []) {
+    const sender = String(row.sender_handle || "").trim();
+    const recipient = String(row.recipient_handle || "").trim();
+    const content = String(row.content || "");
+    const id = Number(row.id);
+    if (!sender || !recipient || !content || !id) continue;
+    if (!localAccount(sender) && !localAccount(recipient)) continue;
+    if (wiped(sender, row.timestamp) || db.messages.some((msg) => msg.id === id)) continue;
+    const conv = ensureConversation(sender, recipient);
+    db.messages.push({
+      id,
+      conversation_id: conv.id,
+      sender_handle: sender,
+      content,
+      timestamp: Number(row.timestamp) || Date.now(),
+      burn_after_read: row.burn_after_read ? 1 : 0,
+      is_burned: 0,
+      emoji_encrypted: row.emoji_encrypted ? 1 : 0,
+      e2e_encrypted: 1,
+      reply_to: (row.reply_to as string | number | null) ?? null,
+      reply_content: null,
+      reply_sender: row.reply_sender ? String(row.reply_sender) : null,
+    });
+    changed = true;
   }
   for (const room of remote.rooms || []) {
     if (!room.id || db.removedRooms.includes(String(room.id)) || wiped(room.creator_handle, room.created_at) || db.chatRooms.some((item) => item.id === String(room.id))) continue;
@@ -649,7 +706,7 @@ function startBoard() {
     } catch { /* a relay can be down */ }
   };
   void tick();
-  window.setInterval(() => { void tick(); }, 8000);
+  window.setInterval(() => { void tick(); }, 4000);
 }
 
 async function readBlob() {
@@ -685,9 +742,8 @@ function save() {
     if (next === lastSaved) return;
     const previous = lastSaved;
     lastSaved = next;
-    void sealVault(next).then((sealed) => writeBlob(sealed)).then(() => {
-      if (typeof window !== "undefined") window.dispatchEvent(new Event("omerta-live"));
-    }).catch(() => {
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("omerta-live"));
+    void sealVault(next).then((sealed) => writeBlob(sealed)).catch(() => {
       lastSaved = previous;
     });
   } catch {
@@ -727,6 +783,32 @@ function clearRoomsIfDue() {
   db.roomMessages = [];
   db.roomClearedAt = Date.now();
   save();
+}
+
+function localAccount(handle: string) {
+  const user = db.users.find((item) => sameHandle(item.handle, handle));
+  if (!user) return false;
+  const pass = String(user.passphrase || "");
+  return pass.length > 0 && !pass.startsWith("seed-");
+}
+
+function findConversation(left: string, right: string) {
+  const want = [left, right].map((item) => item.trim().toLowerCase()).sort().join("\0");
+  return db.conversations.find((conv) => [conv.user1_handle, conv.user2_handle].map((item) => item.trim().toLowerCase()).sort().join("\0") === want);
+}
+
+function ensureConversation(left: string, right: string) {
+  let conv = findConversation(left, right);
+  if (!conv) {
+    conv = { id: nid(), user1_handle: left.trim(), user2_handle: right.trim(), created_at: Math.floor(Date.now() / 1000) };
+    db.conversations.push(conv);
+  }
+  return conv;
+}
+
+function publishedKey(handle: string) {
+  const name = Object.keys(db.publicKeys || {}).find((item) => sameHandle(item, handle));
+  return name ? db.publicKeys[name] : "";
 }
 
 function sameHandle(a: unknown, b: unknown) {
@@ -1023,9 +1105,9 @@ function viewPost(p: Post) {
 async function route(path: string, method: string, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   await ensureLoaded();
   clearRoomsIfDue();
-  await wipeIfDue();
-  await maybeRotate();
-  await maybeSweep();
+  try { await wipeIfDue(); } catch { /* a wipe can wait */ }
+  try { await maybeRotate(); } catch { /* rotation can wait */ }
+  try { await maybeSweep(); } catch { /* a sweep can wait */ }
   const url = new URL(path, "http://local");
   const q = url.searchParams;
   const parts = url.pathname.split("/").filter(Boolean); // api, ...
@@ -1265,10 +1347,12 @@ async function route(path: string, method: string, input: RequestInfo | URL, ini
 
   if (seg[0] === "conversations" && seg.length === 1 && method === "POST") {
     const { user1, user2 } = await readJson(input, init);
-    const [a, b] = [user1, user2].sort();
-    let conv = db.conversations.find((c) => c.user1_handle === a && c.user2_handle === b);
+    const left = String(user1 || "").trim();
+    const right = String(user2 || "").trim();
+    if (!left || !right) return json({ error: "Missing handle" }, 400);
+    let conv = findConversation(left, right);
     if (!conv) {
-      conv = { id: nid(), user1_handle: a, user2_handle: b, created_at: Math.floor(Date.now() / 1000) };
+      conv = { id: nid(), user1_handle: left, user2_handle: right, created_at: Math.floor(Date.now() / 1000) };
       db.conversations.push(conv);
       save();
     }
@@ -1294,11 +1378,17 @@ async function route(path: string, method: string, input: RequestInfo | URL, ini
     if (!sender || !recipient) return json({ error: "Missing handle" }, 400);
     const stopped = guard(sender, String(body.content || ""));
     if (stopped) return stopped;
+    let sealed = "";
+    try {
+      sealed = await sealBetween(sender, recipient, String(body.content || ""), String(body.replyContent || ""));
+    } catch {
+      return json({ error: "Could not seal that message" }, 500);
+    }
     const msg: Msg = {
       id: nid(),
       conversation_id: conv.id,
       sender_handle: sender,
-      content: await sealBetween(sender, recipient, String(body.content || ""), String(body.replyContent || "")),
+      content: sealed,
       timestamp: Date.now(),
       burn_after_read: body.burnAfterRead ? 1 : 0,
       is_burned: 0,

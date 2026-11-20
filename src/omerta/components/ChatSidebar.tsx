@@ -22,7 +22,7 @@ function deriveAvatarColor(handle: string) {
 
 export default function ChatSidebar({ onSelect }: { onSelect?: () => void }) {
   const { activeConversationId, setActiveConversation, userHandle, setActiveTab, setViewingProfile } = useApp();
-  const { fetchConversations, conversations, userProfiles, fetchUserProfile, createConversation } = useApi();
+  const { fetchConversations, conversations, userProfiles, fetchUserProfile, createConversation, sendPrivateMessage } = useApi();
   const [searchQuery, setSearchQuery] = useState('');
   const [showCompose, setShowCompose] = useState(false);
   const [composeTo, setComposeTo] = useState('');
@@ -70,7 +70,7 @@ export default function ChatSidebar({ onSelect }: { onSelect?: () => void }) {
 
   // Transform API conversations to display format
   const displayConversations = conversations.map(conv => {
-    const partnerHandle = conv.user1_handle === userHandle ? conv.user2_handle : conv.user1_handle;
+    const partnerHandle = conv.user1_handle.trim().toLowerCase() === userHandle.trim().toLowerCase() ? conv.user2_handle : conv.user1_handle;
     return {
       id: String(conv.id),
       handle: partnerHandle,
@@ -101,16 +101,26 @@ export default function ChatSidebar({ onSelect }: { onSelect?: () => void }) {
     onSelect?.();
   };
 
-  const handleSendNew = () => {
-    if (!composeTo.trim() || !composeMsg.trim()) return;
-    setShowCompose(false);
-    setComposeTo('');
-    setComposeMsg('');
-    // In a real app this would create a new conversation
-    // For now, just open the first existing conversation
-    if (conversations.length > 0) {
-      handleSelect(conversations[0].id);
+  const handleSendNew = async () => {
+    const to = composeTo.trim();
+    const text = composeMsg.trim();
+    if (!to || !text || !userHandle) return;
+    const conv = await createConversation(userHandle, to);
+    if (!conv?.id) {
+      showToast("// COULD NOT OPEN THAT CHAT //");
+      return;
     }
+    const sent = await sendPrivateMessage(Number(conv.id), userHandle, text, false, false, true);
+    if (!sent.ok) {
+      showToast(sent.error || "// NOT SENT //");
+      return;
+    }
+    await fetchConversations(userHandle);
+    setActiveConversation(String(conv.id));
+    setShowCompose(false);
+    setComposeTo("");
+    setComposeMsg("");
+    onSelect?.();
   };
 
   return (

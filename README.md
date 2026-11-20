@@ -22,7 +22,7 @@
 
 Omertà is a communications app for people who use a handle instead of a real name. It runs in the browser and can live on a phone home screen.
 
-Open chats, unlocked rooms, posts, and auctions are shared, so every phone sees the same ones. Private messages stay between the two handles. They are sealed end to end before they are stored, and they are not published. The vault on the phone is also sealed with AES. Passphrases never leave the device.
+Open chats, unlocked rooms, posts, and auctions are shared, so every phone sees the same ones. Private messages stay between the two handles. They are sealed before they leave the phone, and only those two handles can open them. The open thread updates as soon as a message is sent. The vault on the phone is also sealed with AES. Passphrases never leave the device.
 
 **Live app:** [synchancybersecurity.github.io/Omerta](https://synchancybersecurity.github.io/Omerta/)
 
@@ -61,7 +61,7 @@ A post or a private message can carry a picture, a video, or another file. There
 
 Anyone can report a post from that post's menu. The report does not delete it. A moderator reviews open reports in Settings and can dismiss one or suspend the handle, when that privilege is on. An announcement is a news post from a moderator or an administrator, and only after announcements have been turned on.
 
-A private message is sealed end to end between the two handles before it is stored. Each handle has its own key, kept on that phone. What is saved is ciphertext. The sender and the other handle can both read it. Nobody else is given the text. A private text message is sealed the same way. This is not a switch. It is on for every private thread. Older private messages already on the phone are sealed the next time the app opens. If a new key is started later, the phone keeps the earlier keys and tries those too, so an older thread still opens.
+A private message is sealed end to end between the two handles, then delivered. The open thread shows it immediately. The other phone picks it up while the chat is open, without leaving and coming back. Each handle has its own key, kept on that phone. What travels is ciphertext. The sender and the other handle can both read it. Nobody else is given the text. A private text message is sealed the same way. This is not a switch. It is on for every private thread. Older private messages already on the phone are sealed the next time the app opens. If a new key is started later, the phone keeps the earlier keys and tries those too, so an older thread still opens.
 
 The lounge, unlocked rooms, and posts stay readable by everyone. That is the public board, and it is public on purpose.
 
@@ -79,9 +79,9 @@ Anyone may bid, buy the lot outright when buy now is offered, or watch it. A bid
 
 ## The public board
 
-The lounge, unlocked rooms, posts, and auctions are shared. A phone publishes that public board and reads what other phones have published, so everyone sees the same open chats and the same lots. It catches up about every eight seconds.
+The lounge, unlocked rooms, posts, and auctions are shared. A phone publishes that public board and reads what other phones have published, so everyone sees the same open chats and the same lots. It catches up every few seconds. Private messages catch up the same way, still sealed.
 
-A locked room can be seen by name. Its messages are sealed with the room passphrase and stay on the phone where they were written. A private message stays between the two handles and is not published. Passphrases, the house wallet, and the recovery phrase are not published either. A picture or a clip kept in the vault does not travel with the board. The text does.
+A locked room can be seen by name. Its messages are sealed with the room passphrase and stay on the phone where they were written. A private message is delivered sealed, and only the two handles can open it. Passphrases, the house wallet, and the recovery phrase are not published. A picture or a clip kept in the vault does not travel with the board. The text of an open chat does.
 
 ## Escrow and the house
 
@@ -105,9 +105,9 @@ The phrase does not bring back private messages or files. Those stay on the phon
 
 The browser vault is encrypted with AES 256 GCM before it is written to device storage. Someone reading the saved file sees ciphertext, not the messages, handles, or passphrases. Pictures, clips, and other files are sealed the same way and stored beside the vault, not inside one giant text file.
 
-The key that opens the message vault stays on the same device. It is not published in this repository, and the house recovery phrase does not open it. Clearing the browser site data removes the vault. Private messages on that phone go with it. There is no way to fetch those private messages from another machine.
+The key that opens the message vault stays on the same device. It is not published in this repository, and the house recovery phrase does not open it. Clearing the browser site data removes the vault and that phone's private key. A message already delivered can still be opened by the other handle.
 
-The public board is the exception. Open chats, unlocked rooms, posts, and auctions are readable by anyone using Omertà, because that board is public on purpose. Two phones still do not share passphrases or private threads.
+The public board is how open chats, unlocked rooms, posts, and auctions are shared. Those are readable by anyone using Omertà, because that board is public on purpose. A private message travels on it only as ciphertext. The two handles can open it. Nobody else is given the text, and passphrases are not shared.
 
 ## Dead man's switch
 

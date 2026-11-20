@@ -407,7 +407,7 @@ function MessageBubble({
 }
 
 export default function ChatWindow({ onBack }: { onBack?: () => void }) {
-  const { activeConversationId, sendMessage, burnMessage, editMessage, deleteMessage, userHandle, setActiveTab, setActiveConversation, setViewingProfile, selectedAvatar } = useApp();
+  const { activeConversationId, burnMessage, editMessage, deleteMessage, userHandle, setActiveTab, setActiveConversation, setViewingProfile, selectedAvatar } = useApp();
   const { uploadFile, sendPrivateMessage, fetchUserProfile, userProfiles, createConversation, fetchConversations, messages, fetchMessages } = useApi();
   const [inputText, setInputText] = useState('');
   const [burnEnabled, setBurnEnabled] = useState(false);
@@ -436,16 +436,15 @@ export default function ChatWindow({ onBack }: { onBack?: () => void }) {
   // Get conversation metadata from ApiContext
   const { conversations: apiConversations } = useApi();
   const conversationMeta = apiConversations.find(c => String(c.id) === activeConversationId);
-  const partnerHandle = conversationMeta ? 
-    (conversationMeta.user1_handle === userHandle ? conversationMeta.user2_handle : conversationMeta.user1_handle) 
+  const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const partnerHandle = conversationMeta
+    ? (sameName(conversationMeta.user1_handle, userHandle) ? conversationMeta.user2_handle : conversationMeta.user1_handle)
     : '';
 
   // Map API messages to display format
   const apiMessages = messages[Number(activeConversationId)] || [];
-  const derivedPartner = apiMessages.length > 0
-    ? apiMessages.find(m => m.sender_handle !== userHandle)?.sender_handle
-    : null;
-  const effectivePartner = partnerHandle || derivedPartner;
+  const derivedPartner = apiMessages.find(m => !sameName(m.sender_handle, userHandle))?.sender_handle || null;
+  const effectivePartner = (partnerHandle && !sameName(partnerHandle, userHandle) ? partnerHandle : "") || derivedPartner || "Private";
 
   const partnerColor = effectivePartner ? `hsl(${Array.from(effectivePartner).reduce((acc, c) => acc + c.charCodeAt(0), 0) % 360}, 70%, 40%)` : 'hsl(var(--primary))';
 
@@ -464,9 +463,9 @@ export default function ChatWindow({ onBack }: { onBack?: () => void }) {
   const displayMessages = apiMessages.map(msg => ({
     id: String(msg.id),
     content: msg.content,
-    sender: msg.sender_handle === userHandle ? 'me' : msg.sender_handle,
+    sender: sameName(msg.sender_handle, userHandle) ? 'me' : msg.sender_handle,
     timestamp: msg.timestamp,
-    isSent: msg.sender_handle === userHandle,
+    isSent: sameName(msg.sender_handle, userHandle),
     burnAfterRead: msg.burn_after_read === 1,
     isBurned: msg.is_burned === 1,
     isSystem: msg.sender_handle === "notice" || msg.system === 1,
@@ -483,12 +482,15 @@ export default function ChatWindow({ onBack }: { onBack?: () => void }) {
 
   const handleSend = async () => {
     if (!inputText.trim() || !activeConversationId) return;
-    const replyInfo = replyingTo ? { id: replyingTo.id, content: replyingTo.content, sender: replyingTo.sender } : undefined;
     let contentToSend = inputText.trim();
     if (emojiEnabled) contentToSend = emojiEncrypt(contentToSend);
-    sendMessage(contentToSend, burnEnabled, emojiEnabled, true, replyInfo);
-    await sendPrivateMessage(Number(activeConversationId), userHandle, contentToSend, burnEnabled, emojiEnabled, true, replyingTo?.id || null, replyingTo?.content || null, replyingTo?.sender || null);
+    const sent = await sendPrivateMessage(Number(activeConversationId), userHandle, contentToSend, burnEnabled, emojiEnabled, true, replyingTo?.id || null, replyingTo?.content || null, replyingTo?.sender || null);
+    if (!sent.ok) {
+      showToast(sent.error || "// NOT SENT //");
+      return;
+    }
     await fetchMessages(Number(activeConversationId));
+    await fetchConversations(userHandle);
     setInputText('');
     setBurnEnabled(false);
     setEmojiEnabled(false);
@@ -503,7 +505,7 @@ export default function ChatWindow({ onBack }: { onBack?: () => void }) {
     const result = await uploadFile(file);
     setUploading(false);
     if (result?.url) {
-      await sendPrivateMessage(
+      const sent = await sendPrivateMessage(
         Number(activeConversationId),
         userHandle,
         packAttachment(file, result.url),
@@ -514,7 +516,8 @@ export default function ChatWindow({ onBack }: { onBack?: () => void }) {
         replyingTo?.content || null,
         replyingTo?.sender || null,
       );
-      await fetchMessages(Number(activeConversationId));
+      if (!sent.ok) showToast(sent.error || "// NOT SENT //");
+      else await fetchMessages(Number(activeConversationId));
       setReplyingTo(null);
     } else {
       showToast(result?.error || '// UPLOAD FAILED //');
@@ -542,17 +545,6 @@ export default function ChatWindow({ onBack }: { onBack?: () => void }) {
           <Lock size={48} className="mx-auto mb-4" style={{ color: 'hsl(var(--muted))' }} />
           <h2 className="font-serif text-3xl mb-2" style={{ color: 'hsl(var(--muted-foreground))' }}>Select a Conversation</h2>
           <p className="font-mono text-xs tracking-wider" style={{ color: 'hsl(var(--muted-foreground))' }}>// CHOOSE YOUR CONTACT //</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!effectivePartner) {
-    return (
-      <div className="flex-1 flex flex-col items-center justify-center" style={{ background: 'hsl(var(--background))' }}>
-        <div className="text-center animate-pulse">
-          <Lock size={32} className="mx-auto mb-3" style={{ color: 'hsl(var(--primary) / 0.5)' }} />
-          <p className="font-mono text-xs tracking-wider" style={{ color: 'hsl(var(--muted-foreground))' }}>// LOADING CONVERSATION //</p>
         </div>
       </div>
     );

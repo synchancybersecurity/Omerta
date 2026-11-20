@@ -14,6 +14,8 @@ export type PublicBoard = {
   captures?: Array<Record<string, unknown>>;
   wipes?: Array<{ handle?: string; at?: number }>;
   removedRooms?: string[];
+  keys?: Array<{ handle?: string; publicKey?: string }>;
+  mail?: Array<Record<string, unknown>>;
 };
 
 type NostrEvent = {

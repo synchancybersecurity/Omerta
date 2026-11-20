@@ -86,7 +86,7 @@ interface ApiContextValue {
   createConversation: (user1: string, user2: string) => Promise<{ id: number } | null>;
   fetchOpenChat: () => Promise<void>;
   fetchMessages: (conversationId: number) => Promise<void>;
-  sendPrivateMessage: (conversationId: number, sender: string, content: string, burnAfterRead?: boolean, emojiEncrypted?: boolean, e2eEncrypted?: boolean, replyTo?: string | null, replyContent?: string | null, replySender?: string | null) => Promise<void>;
+  sendPrivateMessage: (conversationId: number, sender: string, content: string, burnAfterRead?: boolean, emojiEncrypted?: boolean, e2eEncrypted?: boolean, replyTo?: string | null, replyContent?: string | null, replySender?: string | null) => Promise<{ ok: boolean; error?: string }>;
   sendOpenChatMessage: (sender: string, content: string, emojiEncrypted?: boolean, e2eEncrypted?: boolean, replyTo?: number | null, replyContent?: string | null, replySender?: string | null) => Promise<void>;
   burnMessage: (messageId: number) => Promise<void>;
   searchUsers: (query: string) => Promise<{ id: number; handle: string; created_at: number }[]>;
@@ -237,18 +237,35 @@ export function ApiProvider({ children }: { children: ReactNode }) {
     try {
       const res = await fetch(`${API_BASE_URL}/api/conversations/${conversationId}/messages?handle=${encodeURIComponent(userHandle)}`);
       const data = await res.json();
-      setMessages(prev => ({ ...prev, [conversationId]: Array.isArray(data) ? data : [] }));
+      const incoming = Array.isArray(data) ? data : [];
+      setMessages(prev => {
+        const byId = new Map((prev[conversationId] || []).map((row) => [row.id, row]));
+        for (const row of incoming) byId.set(row.id, row);
+        return { ...prev, [conversationId]: [...byId.values()].sort((a, b) => a.timestamp - b.timestamp) };
+      });
     } catch { /* silently fail */ }
   }, [userHandle]);
 
   const sendPrivateMessage = useCallback(async (conversationId: number, sender: string, content: string, burnAfterRead = false, emojiEncrypted = false, e2eEncrypted = false, replyTo?: string | null, replyContent?: string | null, replySender?: string | null) => {
     try {
-      await fetch(`${API_BASE_URL}/api/conversations/${conversationId}/messages`, {
+      const res = await fetch(`${API_BASE_URL}/api/conversations/${conversationId}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sender, content, burnAfterRead, emojiEncrypted, e2eEncrypted, replyTo, replyContent, replySender })
       });
-    } catch { /* silently fail */ }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: data.error || "Message was not sent" };
+      if (data?.id) {
+        setMessages(prev => {
+          const rows = prev[conversationId] || [];
+          if (rows.some((row) => row.id === data.id)) return prev;
+          return { ...prev, [conversationId]: [...rows, data].sort((a, b) => a.timestamp - b.timestamp) };
+        });
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Message was not sent" };
+    }
   }, []);
 
   const sendOpenChatMessage = useCallback(async (sender: string, content: string, emojiEncrypted = false, e2eEncrypted = false, replyTo?: number | null, replyContent?: string | null, replySender?: string | null) => {
