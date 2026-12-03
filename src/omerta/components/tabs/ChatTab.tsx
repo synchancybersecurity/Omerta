@@ -205,18 +205,19 @@ export default function ChatTab() {
 
   const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(''), 2000); };
 
-  const handleSend = () => {
-    if (!input.trim() || !activeRoomId) return;
-    const content = emojiMode ? emojiEncrypt(input.trim()) : input.trim();
-    if (activeRoomId === 'general') {
-      sendOpenChatMessage(userHandle, content, emojiMode, false, replyingTo?.id || null, replyingTo?.content || null, replyingTo?.sender || null);
-    } else {
-      sendRoomMessage(activeRoomId, userHandle, content, emojiMode, false, replyingTo?.id || null, replyingTo?.content || null, replyingTo?.sender || null);
-    }
+  const handleSend = async () => {
+    const raw = (inputRef.current?.value || input).trim();
+    if (!raw || !activeRoomId) return;
+    const content = emojiMode ? emojiEncrypt(raw) : raw;
+    const reply = replyingTo;
     setInput('');
     setEmojiMode(false);
     setReplyingTo(null);
     if (inputRef.current) inputRef.current.style.height = 'auto';
+    const ok = activeRoomId === 'general'
+      ? await sendOpenChatMessage(userHandle, content, emojiMode, false, reply?.id || null, reply?.content || null, reply?.sender || null)
+      : await sendRoomMessage(activeRoomId, userHandle, content, emojiMode, false, reply?.id || null, reply?.content || null, reply?.sender || null);
+    if (!ok) showToast("// NOT SENT //");
   };
 
   const handleAttach = async (file: File | undefined) => {
@@ -656,7 +657,7 @@ export default function ChatTab() {
             title="Emoji encrypt">
             <span className="text-sm">🔒</span>
           </button>
-          <button onClick={handleSend} disabled={!input.trim()}
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { void handleSend(); }} disabled={!input.trim()}
             className="p-2.5 rounded-lg hover:brightness-110 disabled:opacity-30 disabled:cursor-not-allowed transition-all flex-shrink-0"
             style={{ background: 'hsl(var(--primary))', color: 'hsl(var(--primary-foreground))' }}>
             <Send size={16} />

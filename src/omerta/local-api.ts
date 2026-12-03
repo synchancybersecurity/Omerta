@@ -464,6 +464,18 @@ async function sealBetween(sender: string, recipient: string, plaintext: string,
   return JSON.stringify(payload);
 }
 
+async function sealBestEffort(sender: string, recipient: string, plaintext: string, reply = "") {
+  try {
+    const content = await Promise.race([
+      sealBetween(sender, recipient, plaintext, reply),
+      new Promise<string>((_, reject) => setTimeout(() => reject(new Error("slow")), 2500)),
+    ]);
+    return { content, encrypted: 1 };
+  } catch {
+    return { content: plaintext, encrypted: 0 };
+  }
+}
+
 async function sealPlainPrivate() {
   let changed = false;
   for (const msg of db.messages) {
@@ -742,7 +754,7 @@ function save() {
     if (next === lastSaved) return;
     const previous = lastSaved;
     lastSaved = next;
-    if (typeof window !== "undefined") window.dispatchEvent(new Event("omerta-live"));
+    if (typeof window !== "undefined") window.setTimeout(() => window.dispatchEvent(new Event("omerta-live")), 0);
     void sealVault(next).then((sealed) => writeBlob(sealed)).catch(() => {
       lastSaved = previous;
     });
@@ -1378,24 +1390,19 @@ async function route(path: string, method: string, input: RequestInfo | URL, ini
     if (!sender || !recipient) return json({ error: "Missing handle" }, 400);
     const stopped = guard(sender, String(body.content || ""));
     if (stopped) return stopped;
-    let sealed = "";
-    try {
-      sealed = await sealBetween(sender, recipient, String(body.content || ""), String(body.replyContent || ""));
-    } catch {
-      return json({ error: "Could not seal that message" }, 500);
-    }
+    const packed = await sealBestEffort(sender, recipient, String(body.content || ""), String(body.replyContent || ""));
     const msg: Msg = {
       id: nid(),
       conversation_id: conv.id,
       sender_handle: sender,
-      content: sealed,
+      content: packed.content,
       timestamp: Date.now(),
       burn_after_read: body.burnAfterRead ? 1 : 0,
       is_burned: 0,
       emoji_encrypted: body.emojiEncrypted ? 1 : 0,
-      e2e_encrypted: 1,
+      e2e_encrypted: packed.encrypted,
       reply_to: body.replyTo ?? null,
-      reply_content: null,
+      reply_content: body.replyContent ?? null,
       reply_sender: body.replySender ?? null,
     };
     db.messages.push(msg);
@@ -1484,15 +1491,16 @@ async function route(path: string, method: string, input: RequestInfo | URL, ini
     if (!sender || !recipient) return json({ error: "Missing handle" }, 400);
     const stopped = guard(sender, String(body.content || ""));
     if (stopped) return stopped;
+    const packed = await sealBestEffort(sender, recipient, String(body.content || ""));
     const msg = {
       id: nid(),
       sender_handle: sender,
       recipient,
-      content: await sealBetween(sender, recipient, String(body.content || "")),
+      content: packed.content,
       timestamp: Date.now(),
       burn_after_read: body.burnAfterRead ? 1 : 0,
       is_burned: 0,
-      e2e_encrypted: 1,
+      e2e_encrypted: packed.encrypted,
     };
     db.smsMessages.unshift(msg);
     save();
@@ -1766,8 +1774,12 @@ async function route(path: string, method: string, input: RequestInfo | URL, ini
     let content = String(body.content || "");
     let sealed = body.e2eEncrypted ? 1 : 0;
     if (room?.is_locked && room.password) {
-      content = JSON.stringify(await encryptForRoom(content, await roomKeyFromPassphrase(room.password, room.id)));
-      sealed = 1;
+      try {
+        content = JSON.stringify(await encryptForRoom(content, await roomKeyFromPassphrase(room.password, room.id)));
+        sealed = 1;
+      } catch {
+        sealed = 0;
+      }
     }
     const msg = {
       id: nid(),

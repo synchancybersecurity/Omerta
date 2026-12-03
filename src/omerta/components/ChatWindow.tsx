@@ -481,21 +481,21 @@ export default function ChatWindow({ onBack }: { onBack?: () => void }) {
   }, [displayMessages.length]);
 
   const handleSend = async () => {
-    if (!inputText.trim() || !activeConversationId) return;
-    let contentToSend = inputText.trim();
-    if (emojiEnabled) contentToSend = emojiEncrypt(contentToSend);
-    const sent = await sendPrivateMessage(Number(activeConversationId), userHandle, contentToSend, burnEnabled, emojiEnabled, true, replyingTo?.id || null, replyingTo?.content || null, replyingTo?.sender || null);
-    if (!sent.ok) {
-      showToast(sent.error || "// NOT SENT //");
-      return;
-    }
-    await fetchMessages(Number(activeConversationId));
-    await fetchConversations(userHandle);
-    setInputText('');
+    const raw = (inputRef.current?.value || inputText).trim();
+    if (!raw || !activeConversationId) return;
+    const contentToSend = emojiEnabled ? emojiEncrypt(raw) : raw;
+    const reply = replyingTo;
+    setInputText("");
     setBurnEnabled(false);
     setEmojiEnabled(false);
     setReplyingTo(null);
-    if (inputRef.current) inputRef.current.style.height = 'auto';
+    if (inputRef.current) inputRef.current.style.height = "auto";
+    const sent = await sendPrivateMessage(Number(activeConversationId), userHandle, contentToSend, burnEnabled, emojiEnabled, true, reply?.id || null, reply?.content || null, reply?.sender || null);
+    if (!sent.ok) showToast(sent.error || "// NOT SENT //");
+    else {
+      await fetchMessages(Number(activeConversationId));
+      await fetchConversations(userHandle);
+    }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -667,6 +667,7 @@ export default function ChatWindow({ onBack }: { onBack?: () => void }) {
           </div>
 
           <button
+            type="button"
             onClick={() => setEmojiEnabled(!emojiEnabled)}
             className={`p-2 transition-colors flex-shrink-0 rounded-md border ${emojiEnabled ? 'bg-blood/10' : ''}`}
             style={emojiEnabled ? { borderColor: 'hsl(var(--primary))', color: 'hsl(var(--primary))' } : { borderColor: 'hsl(var(--border))', color: 'hsl(var(--muted-foreground))' }}
@@ -677,14 +678,6 @@ export default function ChatWindow({ onBack }: { onBack?: () => void }) {
 
           <button
             type="button"
-            className="p-2 flex-shrink-0 rounded-md border"
-            style={{ borderColor: 'hsl(142, 76%, 36%)', color: 'hsl(142, 76%, 36%)' }}
-            title="End to end encrypted"
-          >
-            <Shield size={18} />
-          </button>
-
-          <button
             onClick={() => setBurnEnabled(!burnEnabled)}
             className="p-2 transition-colors flex-shrink-0"
             style={{ color: burnEnabled ? 'hsl(var(--primary))' : 'hsl(var(--muted-foreground))' }}
@@ -694,6 +687,8 @@ export default function ChatWindow({ onBack }: { onBack?: () => void }) {
           </button>
 
           <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={handleSend}
             disabled={!inputText.trim()}
             className="p-2.5 rounded-lg hover:brightness-110 disabled:opacity-30 disabled:cursor-not-allowed transition-all flex-shrink-0"

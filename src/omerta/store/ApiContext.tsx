@@ -87,7 +87,7 @@ interface ApiContextValue {
   fetchOpenChat: () => Promise<void>;
   fetchMessages: (conversationId: number) => Promise<void>;
   sendPrivateMessage: (conversationId: number, sender: string, content: string, burnAfterRead?: boolean, emojiEncrypted?: boolean, e2eEncrypted?: boolean, replyTo?: string | null, replyContent?: string | null, replySender?: string | null) => Promise<{ ok: boolean; error?: string }>;
-  sendOpenChatMessage: (sender: string, content: string, emojiEncrypted?: boolean, e2eEncrypted?: boolean, replyTo?: number | null, replyContent?: string | null, replySender?: string | null) => Promise<void>;
+  sendOpenChatMessage: (sender: string, content: string, emojiEncrypted?: boolean, e2eEncrypted?: boolean, replyTo?: number | null, replyContent?: string | null, replySender?: string | null) => Promise<boolean>;
   burnMessage: (messageId: number) => Promise<void>;
   searchUsers: (query: string) => Promise<{ id: number; handle: string; created_at: number }[]>;
   fetchAllUsers: () => Promise<{ id: number; handle: string; created_at: number }[]>;
@@ -115,7 +115,7 @@ interface ApiContextValue {
   lockChatRoom: (roomId: string, lockedBy: string, reason?: string) => Promise<void>;
   unlockChatRoom: (roomId: string) => Promise<void>;
   fetchRoomMessages: (roomId: string) => Promise<void>;
-  sendRoomMessage: (roomId: string, sender: string, content: string, emojiEncrypted?: boolean, e2eEncrypted?: boolean, replyTo?: number | null, replyContent?: string | null, replySender?: string | null) => Promise<void>;
+  sendRoomMessage: (roomId: string, sender: string, content: string, emojiEncrypted?: boolean, e2eEncrypted?: boolean, replyTo?: number | null, replyContent?: string | null, replySender?: string | null) => Promise<boolean>;
   fetchPosts: () => Promise<void>;
   captures: Array<{ id: string; handle: string; kind: "screenshot" | "recording"; timestamp: number }>;
   reportCapture: (handle: string, kind: "screenshot" | "recording") => Promise<void>;
@@ -229,7 +229,11 @@ export function ApiProvider({ children }: { children: ReactNode }) {
       const marker = last ? String(last.id) : "";
       if (seenChat.current && marker && marker !== seenChat.current && last.sender_handle !== userHandle) cue("New message in the lounge");
       seenChat.current = marker;
-      setOpenChatMessages(rows);
+      setOpenChatMessages((prev) => {
+        const byId = new Map(prev.map((row) => [row.id, row]));
+        for (const row of rows) byId.set(row.id, row);
+        return [...byId.values()].sort((a, b) => a.timestamp - b.timestamp);
+      });
     } catch { /* silently fail */ }
   }, [userHandle]);
 
@@ -247,6 +251,21 @@ export function ApiProvider({ children }: { children: ReactNode }) {
   }, [userHandle]);
 
   const sendPrivateMessage = useCallback(async (conversationId: number, sender: string, content: string, burnAfterRead = false, emojiEncrypted = false, e2eEncrypted = false, replyTo?: string | null, replyContent?: string | null, replySender?: string | null) => {
+    const tempId = -Date.now();
+    const draft = {
+      id: tempId,
+      sender_handle: sender,
+      content,
+      timestamp: Date.now(),
+      burn_after_read: burnAfterRead ? 1 : 0,
+      is_burned: 0,
+      emoji_encrypted: emojiEncrypted ? 1 : 0,
+      e2e_encrypted: e2eEncrypted ? 1 : 0,
+      reply_to: replyTo,
+      reply_content: replyContent,
+      reply_sender: replySender,
+    };
+    setMessages(prev => ({ ...prev, [conversationId]: [...(prev[conversationId] || []), draft] }));
     try {
       const res = await fetch(`${API_BASE_URL}/api/conversations/${conversationId}/messages`, {
         method: 'POST',
@@ -254,14 +273,12 @@ export function ApiProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify({ sender, content, burnAfterRead, emojiEncrypted, e2eEncrypted, replyTo, replyContent, replySender })
       });
       const data = await res.json().catch(() => ({}));
+      setMessages(prev => {
+        const rows = (prev[conversationId] || []).filter((row) => row.id !== tempId);
+        if (!res.ok || !data?.id) return { ...prev, [conversationId]: [...rows, draft].sort((a, b) => a.timestamp - b.timestamp) };
+        return { ...prev, [conversationId]: [...rows.filter((row) => row.id !== data.id), data].sort((a, b) => a.timestamp - b.timestamp) };
+      });
       if (!res.ok) return { ok: false, error: data.error || "Message was not sent" };
-      if (data?.id) {
-        setMessages(prev => {
-          const rows = prev[conversationId] || [];
-          if (rows.some((row) => row.id === data.id)) return prev;
-          return { ...prev, [conversationId]: [...rows, data].sort((a, b) => a.timestamp - b.timestamp) };
-        });
-      }
       return { ok: true };
     } catch {
       return { ok: false, error: "Message was not sent" };
@@ -270,12 +287,19 @@ export function ApiProvider({ children }: { children: ReactNode }) {
 
   const sendOpenChatMessage = useCallback(async (sender: string, content: string, emojiEncrypted = false, e2eEncrypted = false, replyTo?: number | null, replyContent?: string | null, replySender?: string | null) => {
     try {
-      await fetch(`${API_BASE_URL}/api/open-chat`, {
+      const res = await fetch(`${API_BASE_URL}/api/open-chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sender, content, emojiEncrypted, e2eEncrypted, replyTo, replyContent, replySender })
       });
-    } catch { /* silently fail */ }
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.id) {
+        setOpenChatMessages((prev) => prev.some((row) => row.id === data.id) ? prev : [...prev, data]);
+      }
+      return res.ok;
+    } catch {
+      return false;
+    }
   }, []);
 
   const burnMessage = useCallback(async (messageId: number) => {
@@ -494,18 +518,32 @@ export function ApiProvider({ children }: { children: ReactNode }) {
     try {
       const res = await fetch(`${API_BASE_URL}/api/chat-rooms/${roomId}/messages`);
       const data = await res.json();
-      setRoomMessages(Array.isArray(data) ? data : []);
+      const incoming = Array.isArray(data) ? data : [];
+      setRoomMessages((prev) => {
+        const room = incoming[0]?.room_id;
+        const base = room ? prev.filter((row) => String(row.room_id) === String(room)) : [];
+        const byId = new Map(base.map((row) => [String(row.id), row]));
+        for (const row of incoming) byId.set(String(row.id), row);
+        return [...byId.values()].sort((a, b) => Number(a.timestamp) - Number(b.timestamp));
+      });
     } catch { setRoomMessages([]); }
   }, []);
 
   const sendRoomMessage = useCallback(async (roomId: string, sender: string, content: string, emojiEncrypted = false, e2eEncrypted = false, replyTo?: number | null, replyContent?: string | null, replySender?: string | null) => {
     try {
-      await fetch(`${API_BASE_URL}/api/chat-rooms/${roomId}/messages`, {
+      const res = await fetch(`${API_BASE_URL}/api/chat-rooms/${roomId}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sender, content, emojiEncrypted, e2eEncrypted, replyTo, replyContent, replySender }),
       });
-    } catch { /* silently fail */ }
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.id) {
+        setRoomMessages((prev) => prev.some((row) => String(row.id) === String(data.id)) ? prev : [...prev, data]);
+      }
+      return res.ok;
+    } catch {
+      return false;
+    }
   }, []);
 
   const fetchPosts = useCallback(async () => {
