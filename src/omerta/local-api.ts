@@ -3,6 +3,7 @@ import { vaultGet, vaultSet, storeVaultFile, deleteVaultFile } from "@omerta/vau
 import { exchangeBoard, type PublicBoard } from "@omerta/board";
 import { encryptMessage, encryptForRoom, exportPrivateKey, exportPublicKey, generateKeyPair, importPrivateKey, importPublicKey, openPrivate, roomKeyFromPassphrase } from "@omerta/utils/crypto";
 import { asBitcoinWallet, createHouseWallet, exportHouseBtc, isBtcAddress, restoreHouseWallet, spotUsd } from "@omerta/chain";
+import { sameHex, sha256 } from "@omerta/sha256";
 
 const KEY = "omerta_db_v1";
 
@@ -72,6 +73,7 @@ type Room = {
   creator_role?: string;
   is_locked: number;
   password?: string | null;
+  seal?: string | null;
   locked_by?: string | null;
   lock_reason?: string | null;
   created_at: number;
@@ -269,7 +271,20 @@ function stripDemo() {
     db.roomMessages = db.roomMessages.filter((msg) => msg.room_id !== "room-seed");
     if (unmarked) db.removedRooms.push("room-seed");
   }
-  return db.posts.length !== posts || db.listings.length !== lots || stock || unmarked;
+  const planted = new Set([sha256("seed-vesper"), sha256("seed-ghost"), "seed-vesper", "seed-ghost"]);
+  const users = db.users.length;
+  db.users = db.users.filter((user) => {
+    const handle = user.handle.toLowerCase();
+    return !((handle === "vesper" || handle === "ghost") && planted.has(user.passphrase));
+  });
+  let hashed = false;
+  for (const user of db.users) {
+    if (user.passphrase && !/^[a-f0-9]{64}$/.test(user.passphrase)) {
+      user.passphrase = sha256(user.passphrase);
+      hashed = true;
+    }
+  }
+  return db.posts.length !== posts || db.listings.length !== lots || stock || unmarked || db.users.length !== users || hashed;
 }
 
 function touchMarket() {
@@ -306,25 +321,10 @@ function defaultPolicy(): Policy {
 function emptyDb(): Db {
   const now = Date.now();
   return {
-    users: [
-      { id: 1, handle: "vesper", passphrase: "seed-vesper", role: "basic", created_at: 1710000000 },
-      { id: 2, handle: "ghost", passphrase: "seed-ghost", role: "moderator", created_at: 1710001000 },
-    ],
+    users: [],
     conversations: [],
     messages: [],
-    openChatMessages: [
-      {
-        id: now - 5000,
-        sender_handle: "vesper",
-        content: "The house is open. Handles only.",
-        timestamp: now - 60000,
-        emoji_encrypted: 0,
-        e2e_encrypted: 0,
-        reply_to: null,
-        reply_content: null,
-        reply_sender: null,
-      },
-    ],
+    openChatMessages: [],
     posts: [],
     smsMessages: [],
     userSettings: {
@@ -501,6 +501,17 @@ let db: Db = emptyDb();
 let loaded = false;
 let loading: Promise<void> | null = null;
 let lastSaved = "";
+let sealQueued = false;
+let sealBody = "";
+let sealPrevious = "";
+
+function lowPower() {
+  if (typeof navigator === "undefined") return false;
+  const nav = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
+  const memory = nav.deviceMemory;
+  const cores = nav.hardwareConcurrency || 8;
+  return Boolean(nav.connection?.saveData) || (typeof memory === "number" && memory <= 4) || cores <= 4;
+}
 
 function ensureLoaded() {
   if (loaded) return Promise.resolve();
@@ -559,16 +570,16 @@ function publicSnapshot(): PublicBoard {
   const light = (value: unknown) => (typeof value === "string" && (value.startsWith("data:") || value.length > 400) ? null : value);
   return {
     posts: db.posts.filter((post) => !post.is_burned).slice(0, 40).map((post) => ({ ...post, author_avatar: light(post.author_avatar) as string | null })),
-    chat: db.openChatMessages.filter((msg) => Number(msg.timestamp) >= (db.roomClearedAt || 0)).slice(-80),
-    rooms: db.chatRooms.filter((room) => !gone.has(room.id)).map(({ password: _password, ...room }) => room),
-    roomMessages: db.roomMessages.filter((msg) => unlocked.has(String(msg.room_id)) && Number(msg.timestamp) >= (db.roomClearedAt || 0)).slice(-80),
+    chat: db.openChatMessages.filter((msg) => Number(msg.timestamp) >= (db.roomClearedAt || 0) && String(msg.content || "").length < 1200).slice(-40),
+    rooms: db.chatRooms.filter((room) => !gone.has(room.id)).map(({ password: _password, seal: _seal, ...room }) => room),
+    roomMessages: db.roomMessages.filter((msg) => unlocked.has(String(msg.room_id)) && Number(msg.timestamp) >= (db.roomClearedAt || 0) && String(msg.content || "").length < 1200).slice(-40),
     lots: db.listings.slice(0, 40).map((lot) => ({ ...lot, image: light(lot.image) as string | null })),
     captures: (db.captures || []).slice(-40),
     wipes: db.wipes || [],
     removedRooms: db.removedRooms || [],
     keys: Object.entries(db.userKeys || {}).filter(([handle]) => localAccount(handle)).map(([handle, key]) => ({ handle, publicKey: key.publicKey })),
     mail: db.messages
-      .filter((msg) => msg.e2e_encrypted && !msg.is_burned && String(msg.content || "").length < 4000)
+      .filter((msg) => msg.e2e_encrypted && !msg.is_burned && String(msg.content || "").startsWith("{") && String(msg.content || "").length < 4000)
       .flatMap((msg) => {
         const conv = db.conversations.find((item) => item.id === msg.conversation_id);
         if (!conv || (!localAccount(conv.user1_handle) && !localAccount(conv.user2_handle))) return [];
@@ -709,16 +720,29 @@ let boardStarted = false;
 function startBoard() {
   if (boardStarted || typeof WebSocket === "undefined") return;
   boardStarted = true;
+  let running = false;
+  let lastSnap = "";
   const tick = async () => {
+    if (running) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    running = true;
     try {
-      const remote = await exchangeBoard(publicSnapshot());
+      const snap = publicSnapshot();
+      const packed = JSON.stringify(snap);
+      const remote = packed === lastSnap ? [] : await exchangeBoard(snap);
+      lastSnap = packed;
       let changed = false;
       for (const board of remote) if (mergeBoard(board)) changed = true;
       if (changed) save();
     } catch { /* a relay can be down */ }
+    running = false;
+  };
+  const wait = () => (typeof document !== "undefined" && document.hidden ? 60000 : lowPower() ? 20000 : 12000);
+  const loop = () => {
+    void tick().finally(() => window.setTimeout(loop, wait()));
   };
   void tick();
-  window.setInterval(() => { void tick(); }, 4000);
+  window.setTimeout(loop, wait());
 }
 
 async function readBlob() {
@@ -754,10 +778,20 @@ function save() {
     if (next === lastSaved) return;
     const previous = lastSaved;
     lastSaved = next;
-    if (typeof window !== "undefined") window.setTimeout(() => window.dispatchEvent(new Event("omerta-live")), 0);
-    void sealVault(next).then((sealed) => writeBlob(sealed)).catch(() => {
-      lastSaved = previous;
-    });
+    sealBody = next;
+    sealPrevious = previous;
+    if (typeof window !== "undefined") window.setTimeout(() => window.dispatchEvent(new Event("omerta-live")), 30);
+    if (sealQueued) return;
+    sealQueued = true;
+    const wait = typeof document !== "undefined" && (document.hidden || lowPower()) ? 2500 : 800;
+    window.setTimeout(() => {
+      sealQueued = false;
+      const body = sealBody;
+      const prior = sealPrevious;
+      void sealVault(body).then((sealed) => writeBlob(sealed)).catch(() => {
+        if (lastSaved === body) lastSaved = prior;
+      });
+    }, wait);
   } catch {
     /* memory copy still stands */
   }
@@ -770,12 +804,12 @@ export async function grantLocalRole(handle: string, role: "admin" | "moderator"
   const existing = db.users.find((u) => u.handle.toLowerCase() === name.toLowerCase());
   if (existing) {
     existing.role = role;
-    if (passphrase) existing.passphrase = passphrase;
+    if (passphrase) existing.passphrase = sha256(passphrase);
   } else {
     db.users.push({
       id: nid(),
       handle: name,
-      passphrase: passphrase || "session-" + nid(),
+      passphrase: sha256(passphrase || "session-" + nid()),
       role,
       created_at: Math.floor(Date.now() / 1000),
     });
@@ -875,7 +909,7 @@ function denySend(handle: string) {
 }
 
 function guard(handle: string, text = "") {
-  const reason = denySend(handle) || heldByFilter(text);
+  const reason = denySend(handle) || heldByFilter(text) || (sendingTooFast(handle) ? "Slow down" : "");
   if (reason) return json({ error: reason }, 403);
   noteTraffic(handle, "send", String(text || "").length);
   return null;
@@ -886,6 +920,20 @@ function heldByFilter(text: string) {
   const links = String(text || "").match(/https?:\/\//gi) || [];
   if (links.length >= 4) return "That message was held by the content filter";
   return "";
+}
+
+const sendTimes = new Map<string, number[]>();
+function sendingTooFast(handle: string) {
+  const now = Date.now();
+  const key = handle.trim().toLowerCase();
+  const recent = (sendTimes.get(key) || []).filter((stamp) => now - stamp < 10000);
+  if (recent.length >= 8) {
+    sendTimes.set(key, recent);
+    return true;
+  }
+  recent.push(now);
+  sendTimes.set(key, recent);
+  return false;
 }
 
 function noteTraffic(handle: string, kind: string, bytes: number) {
@@ -963,8 +1011,8 @@ async function maybeSweep() {
 async function sealLockedRooms() {
   let changed = false;
   for (const room of db.chatRooms) {
-    if (!room.is_locked || !room.password) continue;
-    const key = await roomKeyFromPassphrase(room.password, room.id);
+    if (!room.is_locked || (!room.password && !room.seal)) continue;
+    const key = room.seal || await roomKeyFromPassphrase(String(room.password), room.id);
     for (const msg of db.roomMessages) {
       if (msg.room_id !== room.id || msg.e2e_encrypted || msg.sender_handle === "notice") continue;
       msg.content = JSON.stringify(await encryptForRoom(String(msg.content || ""), key));
@@ -1114,6 +1162,28 @@ function viewPost(p: Post) {
   };
 }
 
+const loginStrikes = new Map<string, { n: number; until: number }>();
+
+function loginWait(handle: string) {
+  const row = loginStrikes.get(handle);
+  if (!row?.until || row.until <= Date.now()) return 0;
+  return Math.ceil((row.until - Date.now()) / 1000);
+}
+
+function noteLoginFail(handle: string) {
+  const row = loginStrikes.get(handle) || { n: 0, until: 0 };
+  row.n += 1;
+  if (row.n >= 5) {
+    row.until = Date.now() + 15 * 60 * 1000;
+    row.n = 0;
+  }
+  loginStrikes.set(handle, row);
+}
+
+function passHash(value: string) {
+  return /^[a-f0-9]{64}$/.test(value) ? value : sha256(value);
+}
+
 async function route(path: string, method: string, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   await ensureLoaded();
   clearRoomsIfDue();
@@ -1129,9 +1199,18 @@ async function route(path: string, method: string, input: RequestInfo | URL, ini
     const body = await readJson(input, init);
     const handle = String(body.handle || "").trim();
     const passphrase = String(body.passphrase || "").trim();
-    const user = db.users.find((u) => u.handle.toLowerCase() === handle.toLowerCase());
+    const key = handle.toLowerCase();
+    const wait = loginWait(key);
+    if (wait) return json({ error: "Too many attempts. Wait " + wait + " seconds.", code: "locked" }, 429);
+    const user = db.users.find((u) => u.handle.toLowerCase() === key);
     if (!user) return json({ error: "No such handle", code: "unknown" }, 401);
-    if (user.passphrase !== passphrase) return json({ error: "Wrong passphrase", code: "bad_passphrase" }, 401);
+    const stored = passHash(user.passphrase);
+    if (!sameHex(stored, sha256(passphrase))) {
+      noteLoginFail(key);
+      return json({ error: "Wrong passphrase", code: "bad_passphrase" }, 401);
+    }
+    if (user.passphrase !== stored) user.passphrase = stored;
+    loginStrikes.delete(key);
     await ensureUserKey(user.handle);
     save();
     return json({ success: true, handle: user.handle, role: user.role || "basic" });
@@ -1142,11 +1221,12 @@ async function route(path: string, method: string, input: RequestInfo | URL, ini
     const handle = String(body.handle || "").trim();
     const passphrase = String(body.passphrase || "").trim();
     if (!handle || !passphrase) return json({ error: "Missing fields" }, 400);
+    if (passphrase.length < 8) return json({ error: "Use at least 8 characters" }, 400);
     if (db.users.some((u) => u.handle.toLowerCase() === handle.toLowerCase())) {
       return json({ error: "Wrong passphrase", code: "bad_passphrase" }, 401);
     }
     const role = "basic";
-    const user: User = { id: nid(), handle, passphrase, role, created_at: Math.floor(Date.now() / 1000) };
+    const user: User = { id: nid(), handle, passphrase: sha256(passphrase), role, created_at: Math.floor(Date.now() / 1000) };
     db.users.push(user);
     await ensureUserKey(user.handle);
     save();
@@ -1695,7 +1775,7 @@ async function route(path: string, method: string, input: RequestInfo | URL, ini
     return json(
       [...db.chatRooms]
         .sort((a, b) => b.created_at - a.created_at)
-        .map(({ password: _password, ...room }) => room),
+        .map(({ password: _password, seal: _seal, ...room }) => room),
     );
   }
 
@@ -1704,13 +1784,15 @@ async function route(path: string, method: string, input: RequestInfo | URL, ini
     const locked = Boolean(body.isLocked);
     const password = locked ? String(body.password || "").trim() : null;
     if (locked && !password) return json({ error: "A locked room needs a passphrase" }, 400);
+    const id = "room-" + nid();
     const room: Room = {
-      id: "room-" + nid(),
+      id,
       name: body.name || "Untitled Room",
       creator_handle: body.creatorHandle,
       creator_role: body.role || "basic",
       is_locked: locked ? 1 : 0,
-      password,
+      password: password ? sha256(password) : null,
+      seal: password ? await roomKeyFromPassphrase(password, id) : null,
       locked_by: locked ? body.creatorHandle : null,
       lock_reason: locked ? "Passphrase" : null,
       created_at: Date.now(),
@@ -1726,8 +1808,15 @@ async function route(path: string, method: string, input: RequestInfo | URL, ini
     if (!room) return json({ valid: false });
     if (!room.is_locked) return json({ valid: true });
     const password = String(body.password || "");
-    if (!room.password || room.password !== password) return json({ valid: false });
-    return json({ valid: true, key: await roomKeyFromPassphrase(password, room.id) });
+    const stored = String(room.password || "");
+    const hashed = /^[a-f0-9]{64}$/.test(stored);
+    if (!stored || (hashed ? !sameHex(stored, sha256(password)) : stored !== password)) return json({ valid: false });
+    if (!hashed) {
+      room.password = sha256(password);
+      room.seal = await roomKeyFromPassphrase(password, room.id);
+      save();
+    }
+    return json({ valid: true, key: room.seal || await roomKeyFromPassphrase(password, room.id) });
   }
 
   if (seg[0] === "chat-rooms" && seg[2] === "lock" && method === "POST") {
@@ -1762,8 +1851,9 @@ async function route(path: string, method: string, input: RequestInfo | URL, ini
   if (seg[0] === "chat-rooms" && seg[2] === "key" && method === "POST") {
     const body = await readJson(input, init);
     const room = db.chatRooms.find((item) => item.id === seg[1]);
-    if (!room?.password || !sameHandle(room.creator_handle, body.handle)) return json({ error: "No key" }, 403);
-    return json({ key: await roomKeyFromPassphrase(room.password, room.id) });
+    if (!room || (!room.seal && !room.password) || !sameHandle(room.creator_handle, body.handle)) return json({ error: "No key" }, 403);
+    if (room.seal) return json({ key: room.seal });
+    return json({ key: await roomKeyFromPassphrase(String(room.password), room.id) });
   }
 
   if (seg[0] === "chat-rooms" && seg[2] === "messages" && method === "POST") {
@@ -1775,7 +1865,8 @@ async function route(path: string, method: string, input: RequestInfo | URL, ini
     let sealed = body.e2eEncrypted ? 1 : 0;
     if (room?.is_locked && room.password) {
       try {
-        content = JSON.stringify(await encryptForRoom(content, await roomKeyFromPassphrase(room.password, room.id)));
+        const key = room.seal || await roomKeyFromPassphrase(room.password, room.id);
+        content = JSON.stringify(await encryptForRoom(content, key));
         sealed = 1;
       } catch {
         sealed = 0;

@@ -39,7 +39,7 @@ export default function CaptureWatch() {
       } else if (next + 8 < baseInset) {
         baseInset = next;
       }
-    }, 1000);
+    }, 4000);
     document.addEventListener("keyup", onKey);
     window.addEventListener("beforeprint", onPrint);
     document.addEventListener("visibilitychange", onVis);

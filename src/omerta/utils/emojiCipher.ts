@@ -1,63 +1,134 @@
-// Strict one-to-one letter↔emoji mapping — ZERO collisions, NO multi-codepoint emojis
-const EMOJI_MAP: Record<string, string> = {
-  'a': '🔒', 'b': '🗝', 'c': '🛡', 'd': '⚔', 'e': '📵',
-  'f': '🔪', 'g': '📡', 'h': '📻', 'i': '🔦', 'j': '🧨',
-  'k': '⛓', 'l': '🧿', 'm': '📿', 'n': '🕯', 'o': '📜',
-  'p': '🏴', 'q': '☠', 'r': '💀', 's': '🕸', 't': '🦂',
-  'u': '🐍', 'v': '🦇', 'w': '🌑', 'x': '⚰', 'y': '🪦',
-  'z': '👁',
-  'A': '🔐', 'B': '🗡', 'C': '🏰', 'D': '🕳', 'E': '🚫',
-  'F': '☣', 'G': '☢', 'H': '📛', 'I': '🔕', 'J': '🤐',
-  'K': '🔗', 'L': '🧱', 'M': '🛢', 'N': '⚠', 'O': '📄',
-  'P': '🏁', 'Q': '💣', 'R': '🦴', 'S': '🕷', 'T': '🐉',
-  'U': '🐺', 'V': '🦉', 'W': '🌚', 'X': '🥀', 'Y': '⚱',
-  'Z': '🗿',
-  '0': '0', '1': '1', '2': '2', '3': '3', '4': '4',
-  '5': '5', '6': '6', '7': '7', '8': '8', '9': '9',
-  ' ': '▪', '.': '📍', ',': '🔸', '!': '❗', '?': '❓',
-  "'": '🔹', '"': '🔶', '-': '➖', '_': '➗', '/': '◾',
-  ':': '◼', ';': '◻', '(': '⬛', ')': '⬜', '@': '📧',
-  '#': '🔢', '$': '💰', '%': '💯', '&': '⚜', '*': '✦',
-  '+': '➕', '=': '🟰', '<': '◀', '>': '▶', '[': '🔲',
-  ']': '🔳', '{': '🟥', '}': '🟦', '|': '⬆', '\\': '↗',
-  '~': '↘', '`': '↙', '^': '↖',
+// Each emoji message gets its own random substitution. Older messages still use the first map.
+const LEGACY: Record<string, string> = {
+  a: "🔒", b: "🗝", c: "🛡", d: "⚔", e: "📵",
+  f: "🔪", g: "📡", h: "📻", i: "🔦", j: "🧨",
+  k: "⛓", l: "🧿", m: "📿", n: "🕯", o: "📜",
+  p: "🏴", q: "☠", r: "💀", s: "🕸", t: "🦂",
+  u: "🐍", v: "🦇", w: "🌑", x: "⚰", y: "🪦",
+  z: "👁",
+  A: "🔐", B: "🗡", C: "🏰", D: "🕳", E: "🚫",
+  F: "☣", G: "☢", H: "📛", I: "🔕", J: "🤐",
+  K: "🔗", L: "🧱", M: "🛢", N: "⚠", O: "📄",
+  P: "🏁", Q: "💣", R: "🦴", S: "🕷", T: "🐉",
+  U: "🐺", V: "🦉", W: "🌚", X: "🥀", Y: "⚱",
+  Z: "🗿",
+  "0": "0", "1": "1", "2": "2", "3": "3", "4": "4",
+  "5": "5", "6": "6", "7": "7", "8": "8", "9": "9",
+  " ": "▪", ".": "📍", ",": "🔸", "!": "❗", "?": "❓",
+  "'": "🔹", '"': "🔶", "-": "➖", _: "➗", "/": "◾",
+  ":": "◼", ";": "◻", "(": "⬛", ")": "⬜", "@": "📧",
+  "#": "🔢", $: "💰", "%": "💯", "&": "⚜", "*": "✦",
+  "+": "➕", "=": "🟰", "<": "◀", ">": "▶", "[": "🔲",
+  "]": "🔳", "{": "🟥", "}": "🟦", "|": "⬆", "\\": "↗",
+  "~": "↘", "`": "↙", "^": "↖",
 };
 
-// Build reverse map with duplicate detection
-const REVERSE_MAP: Record<string, string> = {};
-const seen = new Set<string>();
-for (const [char, emoji] of Object.entries(EMOJI_MAP)) {
-  if (seen.has(emoji)) {
-    throw new Error(`DUPLICATE emoji: "${emoji}" maps to both "${REVERSE_MAP[emoji]}" and "${char}"`);
-  }
-  seen.add(emoji);
-  REVERSE_MAP[emoji] = char;
+const CHARS = Object.keys(LEGACY);
+const GLYPHS = Object.values(LEGACY);
+const MARK = "🧬";
+const LEGACY_REVERSE: Record<string, string> = {};
+for (const [char, glyph] of Object.entries(LEGACY)) LEGACY_REVERSE[glyph] = char;
+
+function randomKey() {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  return bytes;
 }
 
-export function emojiEncrypt(text: string): string {
-  let out = '';
-  for (const ch of text) {
-    out += EMOJI_MAP[ch] || ch;
+function shuffle(seed: Uint8Array) {
+  const next = GLYPHS.slice();
+  let n = 0;
+  for (let i = next.length - 1; i > 0; i -= 1) {
+    const mix = seed[n % seed.length] ^ seed[(n * 7 + 3) % seed.length] ^ ((n * 13) & 255);
+    const j = mix % (i + 1);
+    const swap = next[i];
+    next[i] = next[j];
+    next[j] = swap;
+    n += 1;
+  }
+  return next;
+}
+
+function encodeKey(bytes: Uint8Array) {
+  let n = 0n;
+  for (const byte of bytes) n = (n << 8n) | BigInt(byte);
+  const base = BigInt(GLYPHS.length);
+  let out = "";
+  for (let i = 0; i < 22; i += 1) {
+    out += GLYPHS[Number(n % base)];
+    n /= base;
   }
   return out;
 }
 
-export function emojiDecrypt(emojiText: string): string | null {
+function decodeKey(glyphs: string[]) {
+  if (glyphs.length < 22) return null;
+  const base = BigInt(GLYPHS.length);
+  let n = 0n;
+  for (let i = 21; i >= 0; i -= 1) {
+    const digit = GLYPHS.indexOf(glyphs[i]);
+    if (digit < 0) return null;
+    n = n * base + BigInt(digit);
+  }
+  const bytes = new Uint8Array(16);
+  for (let i = 15; i >= 0; i -= 1) {
+    bytes[i] = Number(n & 255n);
+    n >>= 8n;
+  }
+  return bytes;
+}
+
+function tables(seed: Uint8Array) {
+  const order = shuffle(seed);
+  const forward: Record<string, string> = {};
+  const reverse: Record<string, string> = {};
+  CHARS.forEach((char, index) => {
+    forward[char] = order[index];
+    reverse[order[index]] = char;
+  });
+  return { forward, reverse };
+}
+
+function apply(text: string, map: Record<string, string>) {
+  let out = "";
+  for (const char of text) out += map[char] ?? char;
+  return out;
+}
+
+function legacyDecrypt(text: string) {
+  return apply(text, LEGACY_REVERSE);
+}
+
+export function emojiEncrypt(text: string) {
+  const key = randomKey();
+  const body = apply(text, tables(key).forward);
+  return MARK + encodeKey(key) + MARK + body;
+}
+
+export function emojiDecrypt(emojiText: string) {
   if (!emojiText) return null;
-  let out = '';
-  for (const ch of emojiText) {
-    const decoded = REVERSE_MAP[ch];
-    out += decoded !== undefined ? decoded : ch;
+  if (emojiText.startsWith(MARK)) {
+    const split = emojiText.split(MARK);
+    if (split.length >= 3 && split[0] === "") {
+      const key = decodeKey(Array.from(split[1]));
+      if (key) return apply(split.slice(2).join(MARK), tables(key).reverse);
+    }
   }
-  return out;
+  return legacyDecrypt(emojiText);
 }
 
-export function isEmojiEncrypted(text: string): boolean {
+export function isEmojiEncrypted(text: string) {
   if (!text) return false;
-  const sample = text.slice(0, Math.min(20, text.length));
-  let mapped = 0, total = 0;
-  for (const ch of sample) {
-    if (ch.trim()) { total++; if (REVERSE_MAP[ch]) mapped++; }
+  if (text.startsWith(MARK)) return true;
+  const sample = Array.from(text).slice(0, 20);
+  let mapped = 0;
+  let total = 0;
+  for (const char of sample) {
+    if (char.trim()) {
+      total += 1;
+      if (LEGACY_REVERSE[char]) mapped += 1;
+    }
   }
   return total > 0 && mapped / total > 0.5;
 }

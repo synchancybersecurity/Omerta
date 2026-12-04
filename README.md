@@ -51,7 +51,7 @@ There is no stock room. Deleting a room removes it, and the shared board does no
 
 All chat rooms, including locked rooms and the Lounge, are cleared every 48 hours. The room names remain. The messages do not. Private conversations, posts, and market lots are not part of that clear.
 
-Inside a room you can reply to a message, attach a picture or a file, or wrap the text in the emoji cipher before it is sent. The cipher is a disguise for the text. It is separate from the AES seal on the stored vault.
+Inside a room you can reply to a message, attach a picture or a file, or wrap the text in the emoji cipher before it is sent. Each emoji message is scrambled with a new random key. An older emoji message still opens with the first key. The cipher is separate from the AES seal on the stored vault.
 
 ## Messages, posts, and files
 
@@ -65,7 +65,7 @@ A private message is sealed end to end between the two handles, then delivered. 
 
 The lounge, unlocked rooms, and posts stay readable by everyone. That is the public board, and it is public on purpose.
 
-An emoji locked message stays disguised until someone holds it. That person may hold it open twice. After the second time, the message burns and is replaced with a burned notice. It is not restored. A message marked to burn after it is read does the same once it has been read.
+An emoji locked message stays disguised until someone holds it. The key is different every time a message is wrapped, so one key does not open the next message. That person may hold it open twice. After the second time, the message burns and is replaced with a burned notice. It is not restored. A message marked to burn after it is read does the same once it has been read.
 
 If the phone tells the app that the signed in person took a screenshot, printed the page, or started a screen recording, the screen turns black until they tap to return, and the lounge writes a line with that person's name. The same names stay listed at the top of the chat. Leaving the app also shows a black screen. A capture the phone keeps to itself cannot be named, and a phone can still take the picture before the page is told.
 
@@ -103,7 +103,9 @@ The phrase does not bring back private messages or files. Those stay on the phon
 
 ## Security
 
-The browser vault is encrypted with AES 256 GCM before it is written to device storage. Someone reading the saved file sees ciphertext, not the messages, handles, or passphrases. Pictures, clips, and other files are sealed the same way and stored beside the vault, not inside one giant text file.
+The browser vault is encrypted with AES 256 GCM before it is written to device storage. Someone reading the saved file sees ciphertext, not the messages, handles, or passphrases. Pictures, clips, and other files are sealed the same way and stored beside the vault, not inside one giant text file. Passphrases are stored as a hash. A locked room keeps a seal, not the room passphrase. A private message that could not be sealed stays on that phone and is not published. Login locks for fifteen minutes after too many wrong attempts.
+
+On a phone with less memory, the falling-text background stops, and the app checks for new messages less often. That is what was keeping those phones hot. The messages still arrive. They just arrive a few seconds later. Closing the app, or leaving it in the background, stops the refresh until you open it again.
 
 The key that opens the message vault stays on the same device. It is not published in this repository, and the house recovery phrase does not open it. Clearing the browser site data removes the vault and that phone's private key. A message already delivered can still be opened by the other handle.
 

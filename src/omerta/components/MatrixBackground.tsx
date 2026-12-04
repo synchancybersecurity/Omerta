@@ -156,6 +156,15 @@ export default function MatrixBackground() {
       }
     }
 
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const quiet = reduced || (typeof nav.deviceMemory === "number" && nav.deviceMemory <= 2);
+    if (quiet || document.hidden) {
+      c.fillStyle = "#0A0A0A";
+      c.fillRect(0, 0, w, h);
+      return;
+    }
+
     const resize = () => {
       w = window.innerWidth;
       h = window.innerHeight;
@@ -165,15 +174,20 @@ export default function MatrixBackground() {
     window.addEventListener('resize', resize);
 
     let anim = 0;
-    function draw() {
+    let last = 0;
+    let paused = false;
+    const onHide = () => { paused = document.hidden; };
+    document.addEventListener("visibilitychange", onHide);
+    function draw(now: number) {
+      anim = requestAnimationFrame(draw);
+      if (paused || now - last < 80) return;
+      last = now;
       const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
-      // Theme-aware background
       c.fillStyle = isDark ? '#0A0A0A' : '#F0F0F0';
       c.fillRect(0, 0, w, h);
 
-      // Spawn new lines
       spawnTimer++;
-      if (spawnTimer > 30 + Math.random() * 60) {
+      if (spawnTimer > 8 && lines.length < 18) {
         spawnTimer = 0;
         spawnLine();
       }
@@ -189,44 +203,16 @@ export default function MatrixBackground() {
         }
 
         c.font = `${line.isCommand ? '500' : '400'} ${line.size}px 'JetBrains Mono', monospace`;
-
-        // LED glow effect
-        c.shadowColor = isDark ? '#B91C1C' : '#991B1B';
-        c.shadowBlur = line.isCommand ? 6 : 3;
-
-        // Main text
         c.fillStyle = isDark ? `rgba(185, 28, 28, ${line.opacity})` : `rgba(160, 20, 20, ${line.opacity})`;
         c.fillText(line.text, line.x, line.y);
-
-        // Reset shadow
-        c.shadowBlur = 0;
-
-        // Occasional brighter pixel-dots for LED matrix feel
-        if (line.isCommand && Math.random() < 0.02) {
-          for (let px = 0; px < line.text.length; px++) {
-            if (Math.random() < 0.1) {
-              const charX = line.x + px * line.size * 0.6;
-              const charY = line.y - line.size * 0.3;
-              c.fillStyle = isDark ? `rgba(220, 50, 50, ${line.opacity * 1.5})` : `rgba(180, 30, 30, ${line.opacity * 1.5})`;
-              c.fillRect(charX, charY, 2, 2);
-            }
-          }
-        }
       }
-
-      // Subtle scanline overlay
-      c.fillStyle = isDark ? 'rgba(0, 0, 0, 0.03)' : 'rgba(0, 0, 0, 0.04)';
-      for (let y = 0; y < h; y += 4) {
-        c.fillRect(0, y, w, 1);
-      }
-
-      anim = requestAnimationFrame(draw);
     }
 
     anim = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(anim);
       window.removeEventListener('resize', resize);
+      document.removeEventListener("visibilitychange", onHide);
     };
   }, []);
 

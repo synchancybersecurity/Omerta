@@ -668,13 +668,25 @@ export function ApiProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isAuthenticated || !userHandle) return;
     void refreshLive();
-    const tick = window.setInterval(() => { void refreshLive(); }, 2000);
-    const onLive = () => { void refreshLive(); };
+    const wait = () => {
+      if (document.hidden) return 30000;
+      const nav = navigator as Navigator & { deviceMemory?: number };
+      return typeof nav.deviceMemory === "number" && nav.deviceMemory <= 4 ? 12000 : 6000;
+    };
+    let timer = 0;
+    const loop = () => {
+      timer = window.setTimeout(() => {
+        if (!document.hidden) void refreshLive();
+        loop();
+      }, wait());
+    };
+    loop();
+    const onLive = () => { if (!document.hidden) void refreshLive(); };
     const onVisible = () => { if (document.visibilityState === "visible") void refreshLive(); };
     window.addEventListener("omerta-live", onLive);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      window.clearInterval(tick);
+      window.clearTimeout(timer);
       window.removeEventListener("omerta-live", onLive);
       document.removeEventListener("visibilitychange", onVisible);
     };
