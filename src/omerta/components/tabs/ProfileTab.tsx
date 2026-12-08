@@ -5,7 +5,7 @@ import {
   Heart, MessageCircle, Share2, Send, Lock, Flame, Globe, MoreHorizontal,
   Shield, Pencil, Trash2, X, ChevronDown, ChevronUp, UserCircle, Hash,
 } from 'lucide-react';
-import { emojiEncrypt } from '@omerta/utils/emojiCipher';
+import { emojiDecrypt, emojiEncrypt, isEmojiEncrypted } from '@omerta/utils/emojiCipher';
 import { AttachmentView, packAttachment } from '@omerta/components/Attachment';
 import { useLongPress } from '@omerta/hooks/useLongPress';
 import EditProfileModal from '@omerta/components/EditProfileModal';
@@ -106,6 +106,11 @@ function PostCard({
   const menuRef = useRef<HTMLDivElement>(null);
 
   const isEncrypted = post.emoji_encrypted === 1;
+  const sealed = isEncrypted && isEmojiEncrypted(post.content);
+  const [cover, setCover] = useState("");
+  useEffect(() => {
+    if (isEncrypted && !isEmojiEncrypted(post.content)) setCover(emojiEncrypt(post.content));
+  }, [isEncrypted, post.content, post.id]);
   const isBurnAfter = post.burn_after === 1;
   const isBurned = post.is_burned === 1;
   const isMine = post.author === currentUser;
@@ -114,8 +119,8 @@ function PostCard({
   const hasLiked = post.liked_by?.includes(currentUser) || false;
   const hasDisliked = post.disliked_by?.includes(currentUser) || false;
 
-  const encryptedText = emojiEncrypt(post.content);
-  const displayContent = isEncrypted && !isDecrypted ? encryptedText : post.content;
+  const plain = sealed ? (emojiDecrypt(post.content) || post.content) : post.content;
+  const displayContent = isEncrypted && !isDecrypted ? (sealed ? post.content : cover) : plain;
 
   const longPress = useLongPress({
     onLongPress: () => {
@@ -514,8 +519,9 @@ export default function ProfileTab({ mode = 'own' }: { mode?: 'own' | 'feed' }) 
 
   const handleCreatePost = () => {
     const written = newPostContent.trim();
-    const content = postAttach ? (written ? `${written}\n\n${postAttach}` : postAttach) : written;
-    if (!content) return;
+    const packed = postAttach ? (written ? `${written}\n\n${postAttach}` : postAttach) : written;
+    if (!packed) return;
+    const content = emojiMode ? emojiEncrypt(packed) : packed;
     createPost(userHandle, `@${userHandle.toLowerCase()}`, content, emojiMode, burnMode, selectedAvatar);
     setNewPostContent('');
     setEmojiMode(false);
@@ -559,7 +565,10 @@ export default function ProfileTab({ mode = 'own' }: { mode?: 'own' | 'feed' }) 
   };
   const doShareToRoom = async (roomId: string, roomName: string) => {
     if (!selectedPostForShare) return;
-    const content = `// SHARED FROM @${selectedPostForShare.author} //\n\n${selectedPostForShare.content}`;
+    const body = selectedPostForShare.emoji_encrypted === 1
+      ? (emojiDecrypt(selectedPostForShare.content) || selectedPostForShare.content)
+      : selectedPostForShare.content;
+    const content = `// SHARED FROM @${selectedPostForShare.author} //\n\n${body}`;
     try {
       if (roomId === 'general') {
         await sendOpenChatMessage(userHandle, content, false);
@@ -577,7 +586,7 @@ export default function ProfileTab({ mode = 'own' }: { mode?: 'own' | 'feed' }) 
 
   const handleEdit = (post: Post) => {
     setEditingPost(post);
-    setEditContent(post.content);
+    setEditContent(post.emoji_encrypted === 1 ? (emojiDecrypt(post.content) || post.content) : post.content);
   };
 
   const handleSaveEdit = () => {
@@ -586,7 +595,7 @@ export default function ProfileTab({ mode = 'own' }: { mode?: 'own' | 'feed' }) 
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        content: editContent.trim(),
+        content: editingPost.emoji_encrypted === 1 ? emojiEncrypt(editContent.trim()) : editContent.trim(),
         emojiEncrypted: editingPost.emoji_encrypted === 1,
         burnAfter: editingPost.burn_after === 1,
       }),

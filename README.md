@@ -41,7 +41,7 @@ The interface is one dark room with a bottom bar. Sections stay available withou
 | Contacts | Search for a handle and start a private thread. |
 | Escrow | Hold an amount between two handles until it is released, disputed, refunded, or cancelled. |
 | MRKT | An auction desk in the style of a public sale. List a lot, bid, buy it now, or watch the clock. |
-| Settings | Display, privacy switches, the dead man's switch, and, for an administrator, the house books and terminal. |
+| Settings | Display, privacy switches, the dead man's switch, and, for an administrator or a moderator, the house books and terminal. |
 
 ## Chat rooms
 
@@ -51,7 +51,7 @@ There is no stock room. Deleting a room removes it, and the shared board does no
 
 All chat rooms, including locked rooms and the Lounge, are cleared every 48 hours. The room names remain. The messages do not. Private conversations, posts, and market lots are not part of that clear.
 
-Inside a room you can reply to a message, attach a picture or a file, or wrap the text in the emoji cipher before it is sent. Each emoji message is scrambled with a new random key. An older emoji message still opens with the first key. The cipher is separate from the AES seal on the stored vault.
+Inside a room you can reply to a message, attach a picture or a file, or wrap the text in the emoji cipher before it is sent. Each emoji message is scrambled once, with its own random key, and that same key opens it when you hold the message. An older emoji message still opens. The cipher is separate from the AES seal on the stored vault.
 
 ## Messages, posts, and files
 
@@ -139,7 +139,7 @@ The privacy switches are saved on the device, and they change how the app behave
 | Announcements | A moderator or administrator can post an announcement on the news board. |
 | User reports | Anyone can report a post. A moderator can dismiss it or suspend the handle. |
 
-The house terminal is for the administrator. It is not a shell on the phone. Type `help`. From there you can list handles, lock the house down, suspend or restore a handle, post an announcement, and sweep house bitcoin to the saved payout address.
+The house terminal is for an administrator or a moderator. It is not a shell on the phone. Type `help`. From there you can list handles, lock the house down, suspend or restore a handle, post an announcement, and sweep house bitcoin to the saved payout address.
 
 ## Install
 

@@ -2028,7 +2028,7 @@ async function route(path: string, method: string, input: RequestInfo | URL, ini
     const body = await readJson(input, init);
     const handle = String(body.handle || "").trim().toLowerCase();
     const user = db.users.find((u) => u.handle.toLowerCase() === handle);
-    if (handle !== "flint" || !user || (user.role || "basic") !== "admin") {
+    if (!user || (user.role !== "admin" && user.role !== "moderator")) {
       return json({ error: "Denied" }, 403);
     }
     return json({ stdout: await runSyn(String(body.command || "")), error: null });

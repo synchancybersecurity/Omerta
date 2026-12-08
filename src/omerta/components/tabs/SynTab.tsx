@@ -29,8 +29,8 @@ export default function SynTab() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const isAdmin = userRole === 'admin' && userHandle.trim().toLowerCase() === 'flint';
-  const canAccess = isAdmin;
+  const isAdmin = userRole === 'admin';
+  const canAccess = isAdmin || userRole === 'moderator';
 
   const addEntry = useCallback((type: HistoryEntry['type'], text: string) => {
     const id = nextId.current++;
