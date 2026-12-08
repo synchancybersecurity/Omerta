@@ -51,7 +51,7 @@ There is no stock room. Deleting a room removes it, and the shared board does no
 
 All chat rooms, including locked rooms and the Lounge, are cleared every 48 hours. The room names remain. The messages do not. Private conversations, posts, and market lots are not part of that clear.
 
-Inside a room you can reply to a message, attach a picture or a file, or wrap the text in the emoji cipher before it is sent. Each time you use it, the key is new. Each letter also moves to the next emoji, so a repeated letter does not look the same. Holding the message opens it with that key. An older emoji message still opens. The cipher is separate from the AES seal on the stored vault.
+Inside a room you can reply to a message, attach a picture or a file, or wrap the text in the emoji cipher before it is sent. Each time you use it, every letter is given its own random emoji. Holding the message opens it. An older emoji message still opens. The cipher is separate from the AES seal on the stored vault.
 
 ## Messages, posts, and files
 
@@ -65,7 +65,7 @@ A private message is sealed end to end between the two handles, then delivered. 
 
 The lounge, unlocked rooms, and posts stay readable by everyone. That is the public board, and it is public on purpose.
 
-An emoji locked message stays disguised until someone holds it. The key changes every time, and each letter moves to the next emoji every time that letter is used. That person may hold it open twice. After the second time, the message burns and is replaced with a burned notice. It is not restored. A message marked to burn after it is read does the same once it has been read.
+An emoji locked message stays disguised until someone holds it. Every letter is a random emoji, chosen again each time that letter is used. That person may hold it open twice. After the second time, the message burns and is replaced with a burned notice. It is not restored. A message marked to burn after it is read does the same once it has been read.
 
 If the phone tells the app that the signed in person took a screenshot, printed the page, or started a screen recording, the screen turns black until they tap to return, and the lounge writes a line with that person's name. The same names stay listed at the top of the chat. Leaving the app also shows a black screen. A capture the phone keeps to itself cannot be named, and a phone can still take the picture before the page is told.
 

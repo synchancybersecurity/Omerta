@@ -27,6 +27,8 @@ const CHARS = Object.keys(LEGACY);
 const GLYPHS = Object.values(LEGACY);
 const MARK = "🧬";
 const CYCLE = "🧫";
+const RAND = "🪐";
+const PICTURES = [...new Set(GLYPHS.filter((glyph) => (glyph.codePointAt(0) || 0) > 127))];
 const LEGACY_REVERSE: Record<string, string> = {};
 for (const [char, glyph] of Object.entries(LEGACY)) LEGACY_REVERSE[glyph] = char;
 
@@ -95,26 +97,36 @@ function tables(seed: Uint8Array) {
   return { forward, reverse };
 }
 
+function roll(size: number) {
+  const buf = new Uint8Array(1);
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) crypto.getRandomValues(buf);
+  else buf[0] = Math.floor(Math.random() * 256);
+  return buf[0] % size;
+}
+
 function cycleEncrypt(text: string, seed: Uint8Array) {
   const order = shuffle(seed);
   const at = new Map(CHARS.map((char, index) => [char, index]));
+  let pad = "";
   let out = "";
-  let pos = 0;
   for (const char of text) {
     const base = at.get(char);
     if (base === undefined) {
       out += char;
       continue;
     }
-    out += order[(base + pos) % order.length];
-    pos += 1;
+    const pick = roll(order.length);
+    pad += order[pick];
+    out += order[(base + pick) % order.length];
   }
-  return out;
+  return pad + CYCLE + out;
 }
 
-function cycleDecrypt(body: string, seed: Uint8Array) {
+function cycleDecrypt(body: string, seed: Uint8Array, pad = "") {
   const order = shuffle(seed);
   const slot = new Map(order.map((glyph, index) => [glyph, index]));
+  const rolls = Array.from(pad);
+  let used = 0;
   let out = "";
   let pos = 0;
   for (const glyph of body) {
@@ -123,9 +135,15 @@ function cycleDecrypt(body: string, seed: Uint8Array) {
       out += glyph;
       continue;
     }
-    const index = (found - pos + order.length * 4) % order.length;
+    const turn = pad ? slot.get(rolls[used] || "") : pos;
+    used += pad ? 1 : 0;
+    if (turn === undefined) {
+      out += glyph;
+      continue;
+    }
+    const index = (found - turn + order.length * 8) % order.length;
     out += CHARS[index] ?? glyph;
-    pos += 1;
+    if (!pad) pos += 1;
   }
   return out;
 }
@@ -140,15 +158,54 @@ function legacyDecrypt(text: string) {
   return apply(text, LEGACY_REVERSE);
 }
 
+function randomEmojiEncrypt(text: string) {
+  const span = PICTURES.length;
+  const room = Math.max(1, Math.floor((span * span) / CHARS.length));
+  const at = new Map(CHARS.map((char, index) => [char, index]));
+  let out = "";
+  for (const char of text) {
+    const base = at.get(char);
+    if (base === undefined) {
+      out += char;
+      continue;
+    }
+    const n = roll(room) * CHARS.length + base;
+    out += PICTURES[Math.floor(n / span)] + PICTURES[n % span];
+  }
+  return out;
+}
+
+function randomEmojiDecrypt(body: string) {
+  const span = PICTURES.length;
+  const glyphs = Array.from(body);
+  let out = "";
+  for (let i = 0; i < glyphs.length; ) {
+    const high = PICTURES.indexOf(glyphs[i]);
+    const low = PICTURES.indexOf(glyphs[i + 1] || "");
+    if (high < 0 || low < 0) {
+      out += glyphs[i];
+      i += 1;
+      continue;
+    }
+    out += CHARS[(high * span + low) % CHARS.length] || glyphs[i];
+    i += 2;
+  }
+  return out;
+}
+
 export function emojiEncrypt(text: string) {
-  const key = randomKey();
-  return CYCLE + encodeKey(key) + CYCLE + cycleEncrypt(text, key);
+  return RAND + randomEmojiEncrypt(text);
 }
 
 export function emojiDecrypt(emojiText: string) {
   if (!emojiText) return null;
+  if (emojiText.startsWith(RAND)) return randomEmojiDecrypt(emojiText.slice(RAND.length));
   if (emojiText.startsWith(CYCLE)) {
     const split = emojiText.split(CYCLE);
+    if (split.length >= 4 && split[0] === "") {
+      const key = decodeKey(Array.from(split[1]));
+      if (key) return cycleDecrypt(split.slice(3).join(CYCLE), key, split[2]);
+    }
     if (split.length >= 3 && split[0] === "") {
       const key = decodeKey(Array.from(split[1]));
       if (key) return cycleDecrypt(split.slice(2).join(CYCLE), key);
@@ -166,7 +223,7 @@ export function emojiDecrypt(emojiText: string) {
 
 export function isEmojiEncrypted(text: string) {
   if (!text) return false;
-  if (text.startsWith(CYCLE) || text.startsWith(MARK)) return true;
+  if (text.startsWith(RAND) || text.startsWith(CYCLE) || text.startsWith(MARK)) return true;
   const sample = Array.from(text).slice(0, 20);
   let mapped = 0;
   let total = 0;
