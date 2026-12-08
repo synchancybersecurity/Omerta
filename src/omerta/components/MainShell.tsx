@@ -38,13 +38,13 @@ function NotificationBadge({ count }: { count: number }) {
 
 export default function MainShell() {
   const {
-    logout, userRole,
+    logout, userRole, userHandle,
     unreadCounts, activeTab, setActiveTab, setViewingProfile,
     requestNotificationPermission,
   } = useApp();
   const isAdmin = userRole === 'admin';
   const isModerator = userRole === 'moderator';
-  const canUseSyn = isAdmin || isModerator;
+  const canUseSyn = isAdmin && userHandle.trim().toLowerCase() === 'flint';
 
   const TABS = [
     ...BASE_TABS,
